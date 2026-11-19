@@ -1,0 +1,4 @@
+# Files the tool generates
+Output/*
+!Output/_README.txt
+out/
