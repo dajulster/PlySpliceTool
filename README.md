@@ -1,8 +1,17 @@
 # PlySpliceTool
 
 A Windows tool that generates ply splice cut files for a rectangular composite panel.
-It creates one combined DXF and one HTML preview covering every ply you enter:
-the spliced panel, a one-piece copy of the panel and the roll nest for each ply.
+
+- **Tape** (butt splices) or **Fabric** (overlap splices, 0.5–1.0 in overlap), edge-to-edge.
+- Plies entered in stacking order; the tool staggers same-direction plies (within 15°)
+  and checks the splice rules: minimum stagger between plies, minimum spacing for plies with
+  fewer than 6 plies between them, and (fabric) 24 in spacing within a ply.
+  If a rule can't be met, no files are made and the log says why.
+- **Check layout** shows all plies overlaid on the panel with a pass/fail line.
+- Outputs: panel layout DXF (all plies overlaid plus each ply), roll nest, individual splices,
+  craft paper template nesting, an everything-in-one DXF, and an HTML preview.
+
+Always check the result against your own specification before cutting.
 
 Nothing to install. It uses only Windows PowerShell and .NET, which come with Windows 10/11.
 
@@ -10,7 +19,7 @@ Nothing to install. It uses only Windows PowerShell and .NET, which come with Wi
 
 1. Download this repository (green **Code** button, then **Download ZIP**) and unzip it.
 2. Double-click **Ply Splice Generator.bat**.
-3. Enter the panel height and width, the roll width and the plies, then click **Generate**.
+3. Choose Tape or Fabric, enter the panel size, roll width and plies, then click **Check layout** or **Generate files**.
 
 See [README.txt](README.txt) for full instructions and command-line use.
 
