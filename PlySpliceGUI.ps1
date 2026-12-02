@@ -53,11 +53,24 @@ $grpPan = New-Object System.Windows.Forms.GroupBox
 $grpPan.Text = '2. Panel and roll (inches)'; $grpPan.Location = New-Pt 12 66; $grpPan.Size = New-Sz 720 110
 $form.Controls.Add($grpPan)
 [void](Add-Label $grpPan 'Panel name (optional)'    12 24);  $tbName = Add-Box $grpPan ''   175 21 365
-$nameHint = Add-Label $grpPan 'goes in front of the file names' 550 24; $nameHint.ForeColor = [System.Drawing.Color]::DimGray
+$nameHint = Add-Label $grpPan 'in front of file names' 552 24; $nameHint.ForeColor = [System.Drawing.Color]::DimGray
 [void](Add-Label $grpPan 'Panel height (vertical)'  12 52);  $tbWid  = Add-Box $grpPan '44' 175 49 70
 [void](Add-Label $grpPan 'Panel width (horizontal)' 12 80);  $tbLen  = Add-Box $grpPan '68' 175 77 70
 [void](Add-Label $grpPan 'Roll width'               300 52); $tbRoll = Add-Box $grpPan '20' 470 49 70
-[void](Add-Label $grpPan 'Max label text height'    300 80); $tbText = Add-Box $grpPan '1'  470 77 70
+[void](Add-Label $grpPan 'Max label text height'    300 80); $tbText = Add-Box $grpPan '2'  470 77 70
+# which text goes on each splice in the DXFs (the fibre arrow is always drawn)
+$grpLbl = New-Object System.Windows.Forms.GroupBox
+$grpLbl.Text = 'Labels in the DXFs'; $grpLbl.Location = New-Pt 546 42; $grpLbl.Size = New-Sz 166 62
+$grpPan.Controls.Add($grpLbl)
+$cbLName  = New-Object System.Windows.Forms.CheckBox; $cbLName.Text  = 'Name';  $cbLName.Location  = New-Pt 6 18
+$cbLPly   = New-Object System.Windows.Forms.CheckBox; $cbLPly.Text   = 'Ply';   $cbLPly.Location   = New-Pt 64 18
+$cbLAngle = New-Object System.Windows.Forms.CheckBox; $cbLAngle.Text = 'Angle'; $cbLAngle.Location = New-Pt 6 40
+$cbLSpl   = New-Object System.Windows.Forms.CheckBox; $cbLSpl.Text   = 'Splice'; $cbLSpl.Location   = New-Pt 64 40
+$cbLArrow = New-Object System.Windows.Forms.CheckBox; $cbLArrow.Text = 'Arrow'; $cbLArrow.Location = New-Pt 108 18
+foreach ($cb in @($cbLName, $cbLPly, $cbLAngle, $cbLSpl, $cbLArrow)) { $cb.AutoSize = $true; $cb.Checked = $true; $grpLbl.Controls.Add($cb) }
+$cbLName.Checked = $false
+(New-Object System.Windows.Forms.ToolTip).SetToolTip($cbLName, 'Put the panel name (above) on every splice')
+(New-Object System.Windows.Forms.ToolTip).SetToolTip($cbLArrow, 'Double-ended arrow along the fibres, as long as the text')
 
 # ---- 3. plies: one row per ply, in stacking order, with what to make for each ----
 $grpPly = New-Object System.Windows.Forms.GroupBox
@@ -100,15 +113,15 @@ $btnDn  = Add-Button $grpPly 'Move down' 250 126 100 28
 $hint = Add-Label $grpPly ("Angle: degrees from 0" + [char]176 + " vertical,`r`ncounterclockwise positive.") 370 28
 $hint.ForeColor = [System.Drawing.Color]::DimGray
 
-# which extra DXF files to make (the panel layout and the everything-in-one file are always made)
+# which drawings go in the single DXF (the panel layout is always in it)
 $grpDxf = New-Object System.Windows.Forms.GroupBox
-$grpDxf.Text = 'DXF files to make'; $grpDxf.Location = New-Pt 545 22; $grpDxf.Size = New-Sz 165 132
+$grpDxf.Text = 'In the DXF file'; $grpDxf.Location = New-Pt 545 22; $grpDxf.Size = New-Sz 165 132
 $grpPly.Controls.Add($grpDxf)
 $cbRoll = New-Object System.Windows.Forms.CheckBox; $cbRoll.Text = 'Roll nesting'; $cbRoll.Location = New-Pt 10 20
 $cbSpl  = New-Object System.Windows.Forms.CheckBox; $cbSpl.Text = 'Individual splices'; $cbSpl.Location = New-Pt 10 42
 $cbTmpl = New-Object System.Windows.Forms.CheckBox; $cbTmpl.Text = 'Craft paper templates'; $cbTmpl.Location = New-Pt 10 64
 foreach ($cb in @($cbRoll, $cbSpl, $cbTmpl)) { $cb.AutoSize = $true; $cb.Checked = $true; $grpDxf.Controls.Add($cb) }
-$dxfHint = Add-Label $grpDxf "Panel layout and the`r`neverything file: always" 10 90; $dxfHint.ForeColor = [System.Drawing.Color]::DimGray
+$dxfHint = Add-Label $grpDxf "One DXF + the preview;`r`npanel layout always in it" 10 90; $dxfHint.ForeColor = [System.Drawing.Color]::DimGray
 
 # staggering: how plies whose splices run the same way are moved apart
 $pnlStag = New-Object System.Windows.Forms.Panel
@@ -248,6 +261,8 @@ function Get-EngineArgs($in, [switch]$Check) {
     if ($pname) { $a += @('-Name', "`"$pname`"") }
     $a += @('-Stagger', $(if ($rbEven.Checked) { 'Even' } else { 'Best' }))
     if (-not $cbCentred.Checked) { $a += '-FreeFirst' }
+    $lp = @(); if ($cbLName.Checked) { $lp += 'Name' }; if ($cbLPly.Checked) { $lp += 'Ply' }; if ($cbLAngle.Checked) { $lp += 'Angle' }; if ($cbLSpl.Checked) { $lp += 'Splice' }; if ($cbLArrow.Checked) { $lp += 'Arrow' }
+    $a += @('-Label', $(if ($lp) { $lp -join ',' } else { 'none' }))
     $a += @('-MinStagger', $in.Stag.ToString($inv), '-MinSpacing', $in.Space.ToString($inv))
     if ($Check) { $a += '-CheckOnly' }
     return ($a -join ' ')
@@ -421,6 +436,7 @@ if ($env:PLYSPLICE_SELFTEST) {
     }
     if ($env:PLYSPLICE_ROLL) { $tbRoll.Text = $env:PLYSPLICE_ROLL }
     if ($env:PLYSPLICE_NAME) { $tbName.Text = $env:PLYSPLICE_NAME }
+    if ($env:PLYSPLICE_LABEL) { $lb = $env:PLYSPLICE_LABEL; $cbLName.Checked = $lb -match 'Name'; $cbLPly.Checked = $lb -match 'Ply'; $cbLAngle.Checked = $lb -match 'Angle'; $cbLSpl.Checked = $lb -match 'Splice'; $cbLArrow.Checked = $lb -match 'Arrow' }
     if ($env:PLYSPLICE_OUTPUTS) { $cbRoll.Checked = $env:PLYSPLICE_OUTPUTS -match 'Roll'; $cbSpl.Checked = $env:PLYSPLICE_OUTPUTS -match 'Splices'; $cbTmpl.Checked = $env:PLYSPLICE_OUTPUTS -match 'Template' }
     if ($env:PLYSPLICE_SYM -eq 'E') { $rbEven.Checked = $true } else { $rbBest.Checked = $true }
     $cbCentred.Checked = ($env:PLYSPLICE_FREE -ne '1')

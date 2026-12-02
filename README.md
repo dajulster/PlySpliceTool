@@ -8,8 +8,10 @@ A Windows tool that generates ply splice cut files for a rectangular composite p
   fewer than 6 plies between them, and (fabric) 24 in spacing within a ply.
   If a rule can't be met, no files are made and the log says why.
 - **Check layout** shows all plies overlaid on the panel with a pass/fail line.
-- Outputs: panel layout DXF (all plies overlaid plus each ply), roll nest, individual splices,
-  craft paper template nesting, an everything-in-one DXF, and an HTML preview.
+- Outputs: one DXF per run (panel layout with all plies overlaid plus each ply, and optionally
+  the roll nest, 8.5 x 11 print pages, craft paper template nesting and individual splices)
+  and an HTML preview. Existing files are never overwritten.
+- Choose what each splice label shows: panel name, ply, angle, splice number and fiber arrow.
 
 Always check the result against your own specification before cutting.
 

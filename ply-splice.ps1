@@ -23,18 +23,13 @@
   A pass/fail check of these rules goes into the log and the preview.
 
   Outputs (in -OutDir):
-    With -Plies (several plies stacked in each file; parts can be chosen per ply, separately for the DXF
-    files and the preview - see -Plies below - or for every ply at once with -Outputs):
-      Panel<W>x<L>_Roll<R>_<Material>_PanelLayout.dxf   Panel    : spliced panel + one-piece copy
-      Panel<W>x<L>_Roll<R>_<Material>_RollNest.dxf      Roll     : splices nested on the roll
-      Panel<W>x<L>_Roll<R>_<Material>_TemplateNest.dxf  Template : craft paper template nesting, 48 in tall
-                                                                   sheet (REF) per ply, pieces 1 in apart, 1 in from
-                                                                   edges, turned to any angle for the shortest sheet
-      Panel<W>x<L>_Roll<R>_<Material>_Splices.dxf       Splices  : each splice, as in the panel and fibres horizontal
-      Panel<W>x<L>_Roll<R>_<Material>_TemplateNest_AllPlies.dxf  every ply's templates, on as few 48 x 215 in sheets as possible
-      Panel<W>x<L>_Roll<R>_<Material>_Everything.dxf             all the DXF drawings in one file
-      (template sheets: pieces 1 in apart, 2.5 in from the sheet edges; -Name "x" puts "x_" in front of every file name)
-      Panel<W>x<L>_Roll<R>_<Material>_Preview.html      always: panel, roll nest, template nest + rule check
+    With -Plies (several plies stacked; -Outputs picks which parts go in the DXF):
+      Panel<W>x<L>_<N>Ply.dxf               one drawing, each part under a heading:
+          PANEL LAYOUT (always; all plies overlaid, spliced panel + one-piece + level-text copies),
+          ROLL NEST (Roll), PRINT PAGES (Roll; each ply's panel + roll nest in an 8.5 x 11 frame, a second page with level text; layer 0), CRAFT PAPER TEMPLATES one sheet per ply and ALL PLIES and ALL ANGLES (one set per
+          angle and stagger) on 48 in tall sheets up to 215 in long, each cut to the length it needs (Template), INDIVIDUAL SPLICES (Splices).
+          (-Name "x" puts "x_" in front of the file names.)
+      Panel<W>x<L>_<N>Ply_Preview.html                  panel previews + rule check
     With -Angle/-Ply (one ply):
       Ply<N>_<angle>deg_All.dxf, Ply<N>_<angle>deg_Preview.html
 
@@ -52,7 +47,7 @@ param(
     [Nullable[double]]$Angle = $null,                     # one ply: deg from 0 deg vertical, CCW positive
     [string]$Ply = '',                                    # one ply: number / name, e.g. 2
     [string]$OutDir = '',                                 # default: .\out next to this script
-    [double]$TextHeight = 1.0,                            # max label text height (in)
+    [double]$TextHeight = 2.0,                            # max label text height (in)
     [double]$NestGap = 1.0,                               # min clearance between templates on the roll (in)
     [string]$CutLayer = 'CUT',
     [string]$PenLayer = 'PEN',
@@ -66,6 +61,7 @@ param(
     [switch]$FreeFirst,                                   # the first ply of each direction may move too (default: it starts centred)
     [double]$MinStagger = 0,                              # min stagger, adjacent same-direction plies (in); 0 = 3 Tape / 6 Fabric
     [double]$MinSpacing = 1.5,                            # min splice spacing, same-direction plies with fewer than 6 between (in)
+    [string]$Label = 'Ply,Angle,Splice,Arrow',          # on each splice in the DXFs: any of Name (panel name), Ply, Angle, Splice, Arrow
     [switch]$ShowProgress,                                # print "PROGRESS step total message" lines while working (for the window)
     [switch]$CheckOnly                                    # quick layout check: stagger + rule check + splice lines, no files
 )
@@ -180,11 +176,40 @@ public static class PlySplicer
         }
         return r;
     }
-    static string Visible(string s) { return s.Replace("%%d", "\u00B0"); }
-    static string Html(string s) { return s.Replace("&", "&amp;").Replace("<", "&lt;").Replace("%%d", "&#176;"); }   // ASCII-safe degree sign
+    static string Visible(string s) { return s.Replace("%%d", "\u00B0").Replace("%%p", "\u00B1"); }
+    static string Html(string s) { return s.Replace("&", "&amp;").Replace("<", "&lt;").Replace("%%d", "&#176;").Replace("%%p", "&#177;"); }   // ASCII-safe degree / plus-minus signs
 
-    // Label block (2 text lines + fiber arrow), text horizontal in the polygon's frame.
+    // ---- label text: which parts go on each splice (set per run) ----
+    public static bool LabelName = false, LabelPly = true, LabelAngle = true, LabelSplice = true, LabelArrow = true;
+    public static string PanelLabelName = "";
+    // the text lines for a splice. l1 = "Ply <id> (<angle>%%d)", l2 = "Splice <k>"
+    static List<string> LabelLines(string l1, string l2) {
+        var res = new List<string>();
+        if (LabelName && PanelLabelName.Length > 0) res.Add(PanelLabelName);
+        var ma = System.Text.RegularExpressions.Regex.Match(l1 ?? "", @"^Angle (.*)$");   // angle only (no ply number)
+        if (ma.Success) {
+            if (LabelAngle) res.Add(ma.Groups[1].Value);
+            if (LabelSplice && !string.IsNullOrEmpty(l2)) res.Add(l2);
+            return res;
+        }
+        var m = System.Text.RegularExpressions.Regex.Match(l1 ?? "", @"^Ply (\S+) \((.*)\)$");
+        string plyId = m.Success ? m.Groups[1].Value : "", angT = m.Success ? m.Groups[2].Value : "";
+        if (!m.Success) { if (LabelPly || LabelAngle) res.Add(l1); }
+        else if (LabelPly && LabelAngle) res.Add(l1);
+        else if (LabelPly) res.Add("Ply " + plyId);
+        else if (LabelAngle) res.Add(angT);
+        if (LabelSplice && !string.IsNullOrEmpty(l2)) res.Add(l2);
+        return res;
+    }
+    const double CharW = 0.6;   // text width per character, x text height (for the arrow length)
+
+    // Label block: the chosen text lines + a double-ended fibre arrow as long as the text, text horizontal in the
+    // polygon's frame. arrowDeg turns only the arrow (used where the text is level but the fibres are not).
     static List<Ent> MakeLabel(List<Pt> poly, string l1, string l2, double hMax, string layer, string who) {
+        return MakeLabel(poly, l1, l2, hMax, layer, who, 0);
+    }
+    static List<Ent> MakeLabel(List<Pt> poly, string l1, string l2, double hMax, string layer, string who, double arrowDeg) {
+        var txt = LabelLines(l1, l2); int nl = txt.Count;
         double[] b = Box(poly); double bw0 = b[2] - b[0], bh0 = b[3] - b[1];
         double A = Area(poly), cx = 0, cy = 0;
         for (int i = 0; i < poly.Count; i++) {
@@ -192,7 +217,7 @@ public static class PlySplicer
             cx += (u.X + v.X) * cr; cy += (u.Y + v.Y) * cr;
         }
         cx /= 6 * A; cy /= 6 * A;
-        int nch = Math.Max(Visible(l1).Length, Visible(l2).Length);
+        int nch = Math.Max(1, txt.Count == 0 ? 6 : txt.Max(s => Visible(s).Length));
         double step = Math.Max(Math.Min(bw0, bh0) / 30.0, 0.02);
         var cands = new List<Pt>();
         cands.Add(new Pt(cx, cy));
@@ -202,9 +227,13 @@ public static class PlySplicer
         double fx = cx, fy = cy;
         cands = cands.OrderBy(q => (q.X - fx) * (q.X - fx) + (q.Y - fy) * (q.Y - fy)).ToList();
 
+        // height of the label block in text heights: the text lines + the arrow (a tilted arrow needs more room)
+        double arrH = Math.Abs(Math.Sin(arrowDeg * Math.PI / 180)) * nch * CharW / 2 + 0.3;   // arrow half-height
+        double boxLines = !LabelArrow ? 1.6 * nl + 0.2 : Math.Abs(arrowDeg % 180) < 1e-9 ? 1.6 * nl + 0.6 : 1.6 * nl + 2 * arrH + 0.3;
+        if (nl == 0 && !LabelArrow) return new List<Ent>();   // nothing to draw
         double hUse = -1; Pt at = new Pt(cx, cy);
         for (double h = hMax; h >= 0.1 && hUse < 0; h *= 0.92) {
-            double hw = nch * 0.8 * h / 2 + 0.25 * h, hh = 3.8 * h / 2 + 0.25 * h;
+            double hw = nch * 0.8 * h / 2 + 0.25 * h, hh = boxLines * h / 2 + 0.25 * h;
             if (2 * hw > bw0 || 2 * hh > bh0) continue;
             foreach (var c in cands) {
                 if (Inside(poly, c.X - hw, c.Y - hh) && Inside(poly, c.X + hw, c.Y - hh) &&
@@ -213,16 +242,51 @@ public static class PlySplicer
         }
         if (hUse < 0) { hUse = 0.1; Log.AppendLine("  WARNING: label for " + who + " does not fully fit; placed at centroid at 0.1 in."); }
 
-        double H = hUse, bw = nch * 0.8 * H, bh = 3.8 * H;
+        double H = hUse, bh = boxLines * H;
         double top = at.Y + bh / 2, bot = at.Y - bh / 2;
         var r = new List<Ent>();
-        r.Add(Text(layer, at.X, top - H, H, 0, l1));
-        r.Add(Text(layer, at.X, top - 2.6 * H, H, 0, l2));
-        double ay = bot + 0.35 * H, x1 = at.X - bw / 2, x2 = at.X + bw / 2;
-        r.Add(Line(layer, x1, ay, x2, ay));
-        r.Add(Line(layer, x2, ay, x2 - 0.6 * H, ay + 0.3 * H));
-        r.Add(Line(layer, x2, ay, x2 - 0.6 * H, ay - 0.3 * H));
+        for (int k = 0; k < nl; k++) r.Add(Text(layer, at.X, top - H - 1.6 * H * k, H, 0, txt[k]));
+        // double-ended arrow along the fibres, exactly as long as the longest text line
+        double tw = nch * CharW * H, ay = Math.Abs(arrowDeg % 180) < 1e-9 ? bot + 0.35 * H : bot + arrH * H;
+        var arrow = new List<Ent> {
+            Line(layer, -tw / 2, 0, tw / 2, 0),
+            Line(layer, tw / 2, 0, tw / 2 - 0.6 * H, 0.3 * H), Line(layer, tw / 2, 0, tw / 2 - 0.6 * H, -0.3 * H),
+            Line(layer, -tw / 2, 0, -tw / 2 + 0.6 * H, 0.3 * H), Line(layer, -tw / 2, 0, -tw / 2 + 0.6 * H, -0.3 * H) };
+        if (LabelArrow) r.AddRange(MoveEnts(RotEnts(arrow, arrowDeg), at.X, nl == 0 ? at.Y : ay));
         return r;
+    }
+
+    // the label of a piece that was turned (on the roll or the paper): made on the piece as it was (src), then
+    // turned and moved exactly like the piece, so the text keeps its place and direction on the piece
+    static List<Ent> TurnedLabel(List<Pt> src, List<Pt> placed, string l1, string l2, double hMax, string layer, string who) {
+        double ang; Pt t;
+        if (!FindTurn(src, placed, out ang, out t)) return MakeLabel(placed, l1, l2, hMax, layer, who);
+        return MoveEnts(RotEnts(MakeLabel(src, l1, l2, hMax, layer, who), ang), t.X, t.Y);
+    }
+    // placed = src turned by ang (deg, CCW) and moved by t; false if the shapes don't match that way
+    static bool FindTurn(List<Pt> src, List<Pt> placed, out double ang, out Pt t) {
+        ang = 0; t = new Pt(0, 0);
+        int n = src.Count; if (n != placed.Count || n < 3) return false;
+        var a = new List<Pt>(src); var p = new List<Pt>(placed);
+        if (Area(a) < 0) a.Reverse();
+        if (Area(p) < 0) p.Reverse();
+        bool found = false; double bestW = double.PositiveInfinity;
+        for (int s = 0; s < n; s++) {
+            double th = Math.Atan2(p[(s + 1) % n].Y - p[s].Y, p[(s + 1) % n].X - p[s].X) - Math.Atan2(a[1].Y - a[0].Y, a[1].X - a[0].X);
+            double c = Math.Cos(th), sn = Math.Sin(th);
+            double tx = p[s].X - (a[0].X * c - a[0].Y * sn), ty = p[s].Y - (a[0].X * sn + a[0].Y * c);
+            bool ok = true;
+            for (int i = 0; i < n && ok; i++) {
+                Pt q = a[i], w = p[(s + i) % n];
+                if (Math.Abs(q.X * c - q.Y * sn + tx - w.X) > 1e-3 || Math.Abs(q.X * sn + q.Y * c + ty - w.Y) > 1e-3) ok = false;
+            }
+            // a symmetric piece (e.g. a rectangle) matches more than one way round: keep the one closest to upright
+            if (ok) {
+                double d = th * 180 / Math.PI; double dw = Math.Abs(((d % 360) + 540) % 360 - 180);
+                if (!found || dw < bestW - 1e-6) { found = true; bestW = dw; ang = d; t = new Pt(tx, ty); }
+            }
+        }
+        return found;
     }
 
     // ---------- roll nesting (1-D sliding, convex parts, 0/180 deg only) ----------
@@ -280,7 +344,9 @@ public static class PlySplicer
     }
     static List<List<Pt>> Options(List<Pt> p, double roll, double stackGap) {
         var res = new List<List<Pt>>(); var seen = new List<string>();
-        for (int rot = 0; rot <= 180; rot += 180) {
+        // on the roll every piece stays right side up (as on the panel, fibres along the roll); only the paper
+        // template sheet (stackGap > 0) may also turn a piece 180 deg
+        for (int rot = 0; rot <= (stackGap > 0 ? 180 : 0); rot += 180) {
             var q = rot == 0 ? p : p.Select(v => new Pt(-v.X, roll - v.Y)).ToList();
             q = Move(q, -Box(q)[0], 0);
             var bq = Box(q);
@@ -513,17 +579,22 @@ public static class PlySplicer
         bool kept = bs != null && bs.Count <= best.Count;
         if (kept) best = bs;
 
-        var ents = new List<Ent>(); double cur = 0; var parts = new List<string>();
+        // each sheet is only as long as its pieces need (plus the margin at both ends), never more than TemplateMaxL
+        var ents = new List<Ent>(); double cur = 0; var parts = new List<string>(); double totL = 0;
         for (int s = 0; s < best.Count; s++) {
             var S = best[s]; double shL; string inf;
-            var sheet = Finish(S.P, S.Idx, S.Rot, S.Len, H, l1s, l2s, textH, cutL, penL, TemplateMaxL, out shL, out inf);
-            ents.Add(Text("REF", TemplateMaxL / 2, cur + 2, 2, 0, title + " - SHEET " + (s + 1) + " OF " + best.Count + " - " + F(TemplateH) + " x " + F(TemplateMaxL) + " in"));
+            double x0 = S.P.Min(pc => Box(pc)[0]), x1 = S.P.Max(pc => Box(pc)[2]);
+            var P = S.P.Select(pc => Move(pc, -x0, 0)).ToList();
+            var sheet = Finish(P, S.Idx, S.Rot, x1 - x0, H, l1s, l2s, flats, textH, cutL, penL, 0, out shL, out inf);
+            totL += shL;
+            ents.Add(Text("REF", shL / 2, cur + 2, 2, 0, title + " - SHEET " + (s + 1) + " OF " + best.Count + " - " + F(TemplateH) + " x " + shL.ToString("0.##", IC) + " in"));
             ents.AddRange(MoveEnts(sheet, 0, cur - TemplateH));
             cur -= TemplateH + 12;
-            parts.Add("sheet " + (s + 1) + ": " + S.P.Count + " pieces, " + (S.Len + 2 * TemplateMargin).ToString("0.0", IC) + " in used");
+            parts.Add("sheet " + (s + 1) + ": " + S.P.Count + " pieces, " + F(TemplateH) + " x " + shL.ToString("0.##", IC) + " in");
         }
         bool tooBig = best.Any(S => S.P.Any(pc => { var b = Box(pc); return b[2] > Lmax + 1e-6 || b[3] > H + 1e-6; }));
-        info = best.Count + " sheet" + (best.Count == 1 ? "" : "s") + " of " + F(TemplateH) + " x " + F(TemplateMaxL) + " in (" + string.Join("; ", parts.ToArray()) + ")" +
+        info = best.Count + " sheet" + (best.Count == 1 ? "" : "s") + ", " + F(TemplateH) + " in tall, at most " + F(TemplateMaxL) + " in long, " +
+               totL.ToString("0.##", IC) + " in of paper in all (" + string.Join("; ", parts.ToArray()) + ")" +
                (kept ? ", each ply kept together" : "") +
                (tooBig ? "  WARNING: a splice is bigger than the sheet allows and runs past it" : "");
         return ents;
@@ -625,7 +696,7 @@ public static class PlySplicer
                 if (len < tLen - 1e-6) { tNest = placed; tOrd = ord; tRot = rot; tLen = len; }
             }
         }
-        return Finish(tNest, tOrd, tRot, tLen, usable, l1s, l2s, textH, cutL, penL, 0, out sheetL, out info);
+        return Finish(tNest, tOrd, tRot, tLen, usable, l1s, l2s, flats, textH, cutL, penL, 0, out sheetL, out info);
     }
 
     // best nest of these pieces: TNest on the pieces and on their mirror images (flipped back), and the
@@ -676,7 +747,7 @@ public static class PlySplicer
     }
 
     // draw a finished template nest: sheet outline (REF), pieces (CUT) and labels (PEN)
-    static List<Ent> Finish(List<List<Pt>> tNest, List<int> tOrd, List<double> tRot, double tLen, double usable, List<string> l1s, List<string> l2s,
+    static List<Ent> Finish(List<List<Pt>> tNest, List<int> tOrd, List<double> tRot, double tLen, double usable, List<string> l1s, List<string> l2s, List<List<Pt>> srcs,
                             double textH, string cutL, string penL, double fixedL, out double sheetL, out string info) {
         bool tooTall = tNest.Any(pc => { var b = Box(pc); return b[3] - b[1] > usable + 1e-6; });
         sheetL = fixedL > 0 ? fixedL : Math.Ceiling((tLen + 2 * TemplateMargin) * 100 - 1e-6) / 100;
@@ -685,18 +756,85 @@ public static class PlySplicer
             var pc = Move(tNest[i], TemplateMargin, TemplateMargin);
             ents.Add(Poly(cutL, pc));
             int k = tOrd[i]; string who = Visible(l1s[k]) + " " + l2s[k] + " (template)";
-            double ta = tRot[i];
-            if (Math.Abs(((ta % 180) + 180) % 180) > 1e-6) {   // label in the piece's own fibre frame, then turned with it (arrow stays
-                double a2 = ((ta % 180) + 180) % 180; if (a2 > 90) a2 -= 180;   // along the fibres, text kept readable)
-                ents.AddRange(RotEnts(MakeLabel(RotL(pc, -a2), l1s[k], l2s[k], textH, penL, who), a2));
-            }
-            else ents.AddRange(MakeLabel(pc, l1s[k], l2s[k], textH, penL, who));
+            // the label is made on the piece as it was (fibres horizontal, as on the panel) and turned with the piece,
+            // so text and arrow keep their place and direction on the piece (text upside down if the piece is)
+            ents.AddRange(TurnedLabel(srcs[k], pc, l1s[k], l2s[k], textH, penL, who));
         }
         info = "sheet " + F(TemplateH) + " in tall x " + sheetL.ToString("0.00", IC) + " in long, " + tNest.Count + " pieces " +
                F(TemplateGap) + " in apart and at least " + F(TemplateMargin) + " in from the sheet edges, area " +
                (TemplateH * sheetL / 144).ToString("0.00", IC) + " ft^2" +
                (tooTall ? "  WARNING: a splice is taller than the sheet allows and runs past it" : "");
         return ents;
+    }
+
+    // the same drawing with every entity (and everything inside blocks) on the default layer 0 (no colour of its own)
+    static List<Ent> OnLayer0(List<Ent> ents) {
+        return ents.Select(e => {
+            var n = new Ent(); n.Kind = e.Kind; n.Layer = "0"; n.H = e.H; n.Rot = e.Rot; n.Text = e.Text; n.Pts = e.Pts;
+            n.Block = e.Block == null ? null : OnLayer0(e.Block);
+            return n;
+        }).ToList();
+    }
+
+    // box of a drawing including the width of its text (text is centred on its point)
+    static double[] TBox(List<Ent> ents) {
+        double x0 = double.MaxValue, y0 = double.MaxValue, x1 = double.MinValue, y1 = double.MinValue;
+        Action<double, double> add = (x, y) => { x0 = Math.Min(x0, x); y0 = Math.Min(y0, y); x1 = Math.Max(x1, x); y1 = Math.Max(y1, y); };
+        foreach (var e in ents) {
+            if (e.Kind == "TEXT" && e.Pts.Count > 0) {
+                double hw = Visible(e.Text ?? "").Length * CharW * e.H / 2; var p = e.Pts[0];
+                add(p.X - hw, p.Y); add(p.X + hw, p.Y + e.H);
+            } else foreach (var p in e.Pts) add(p.X, p.Y);
+        }
+        return new[] { x0, y0, x1, y1 };
+    }
+
+    // one printable page: the ply blocks in a grid (row by row, in ply order) inside a frame of 8.5 x 11 proportions;
+    // tries every column count, portrait and landscape, and keeps the one the drawing fills best
+    static List<Ent> PrintPageL0(List<List<Ent>> blocks, string title) { return OnLayer0(PrintPage(blocks, title)); }
+    static List<Ent> PrintPage(List<List<Ent>> blocks, string title) {
+        var res = new List<Ent>();
+        if (blocks.Count == 0) return res;
+        var bx = blocks.Select(b => TBox(b)).ToList();
+        bool hasTitle = !string.IsNullOrEmpty(title);   // no title: the ply blocks only
+        double gx = 20, gy = 15, titleH = hasTitle ? 6 : 0, titleGap = hasTitle ? gy : 0;
+        double bestFill = -1, bestW = 0, bestH = 0, fW = 0, fH = 0; int bestC = 1;
+        for (int c = 1; c <= blocks.Count; c++) {
+            int r = (blocks.Count + c - 1) / c;
+            var colW = new double[c]; var rowH = new double[r];
+            for (int i = 0; i < blocks.Count; i++) { var b = bx[i]; colW[i % c] = Math.Max(colW[i % c], b[2] - b[0]); rowH[i / c] = Math.Max(rowH[i / c], b[3] - b[1]); }
+            double w = colW.Sum() + gx * (c - 1), h = rowH.Sum() + gy * (r - 1) + titleH + titleGap;
+            foreach (bool land in new[] { false, true }) {
+                double ratio = land ? 11.0 / 8.5 : 8.5 / 11.0;   // width / height
+                double m = 0.04 * Math.Max(w, h);             // margin inside the frame
+                double FW = Math.Max(w + 2 * m, (h + 2 * m) * ratio), FH = FW / ratio;
+                double fill = w * h / (FW * FH);
+                if (fill > bestFill + 1e-9) { bestFill = fill; bestC = c; bestW = w; bestH = h; fW = FW; fH = FH; }
+            }
+        }
+        {
+            int c = bestC, r = (blocks.Count + c - 1) / c;
+            var colW = new double[c]; var rowH = new double[r];
+            for (int i = 0; i < blocks.Count; i++) { var b = bx[i]; colW[i % c] = Math.Max(colW[i % c], b[2] - b[0]); rowH[i / c] = Math.Max(rowH[i / c], b[3] - b[1]); }
+            double ox = (fW - bestW) / 2, top = fH - (fH - bestH) / 2;   // content centred in the frame
+            res.Add(Poly("REF", new List<Pt> { new Pt(0, 0), new Pt(fW, 0), new Pt(fW, fH), new Pt(0, fH) }));
+            if (hasTitle) {
+                double tH = Math.Min(titleH, 0.95 * bestW / Math.Max(1, Visible(title).Length * CharW));   // title fits the drawing's width
+                res.Add(Text("REF", fW / 2, top - titleH, tH, 0, title));
+            }
+            double y = top - titleH - titleGap;
+            for (int ri = 0; ri < r; ri++) {
+                double x = ox;
+                for (int ci = 0; ci < c; ci++) {
+                    int i = ri * c + ci; if (i >= blocks.Count) break;
+                    var b = bx[i];
+                    res.AddRange(MoveEnts(blocks[i], x - b[0], y - b[3]));
+                    x += colW[ci] + gx;
+                }
+                y -= rowH[ri] + gy;
+            }
+        }
+        return res;
     }
 
     // ---------- output ----------
@@ -740,7 +878,7 @@ public static class PlySplicer
         G(sb, 0, "SECTION"); G(sb, 2, "ENTITIES");
         foreach (var e in ents) {
             if (e.Kind == "INSERT") {
-                G(sb, 0, "INSERT"); G(sb, 8, cutL); G(sb, 2, blockName[e]);
+                G(sb, 0, "INSERT"); G(sb, 8, e.Layer ?? cutL); G(sb, 2, blockName[e]);
                 G(sb, 10, F(e.Pts[0].X)); G(sb, 20, F(e.Pts[0].Y)); G(sb, 30, "0");
             } else WriteEnt(sb, e);
         }
@@ -791,7 +929,10 @@ public static class PlySplicer
                 sb.Append("<line stroke='" + col + "' stroke-width='0.08' x1='" + F(e.Pts[0].X) + "' y1='" + F(top - e.Pts[0].Y) + "' x2='" + F(e.Pts[1].X) + "' y2='" + F(top - e.Pts[1].Y) + "'/>");
             } else if (e.Kind == "TEXT") {
                 double x = e.Pts[0].X, y = top - e.Pts[0].Y;
-                sb.Append("<text fill='" + col + "' font-family='Arial' font-size='" + F(e.H) + "' text-anchor='middle' x='" + F(x) + "' y='" + F(y) + "' transform='rotate(" + F(-e.Rot) + " " + F(x) + " " + F(y) + ")'>" + Html(e.Text) + "</text>");
+                // splice labels use a naturally wide font (Verdana) so the text comes out about as wide as the arrow,
+                // without stretching; headings and the rest stay Arial
+                bool lbl = !(e.Layer == cutL || e.Layer == "REF" || HexColor.ContainsKey(e.Layer));
+                sb.Append("<text fill='" + col + "' font-family='" + (lbl ? "Verdana, Arial" : "Arial") + "' font-size='" + F(e.H) + "' text-anchor='middle' x='" + F(x) + "' y='" + F(y) + "' transform='rotate(" + F(-e.Rot) + " " + F(x) + " " + F(y) + ")'>" + Html(e.Text) + "</text>");
             }
         }
         sb.Append("</svg>");
@@ -959,6 +1100,7 @@ public static class PlySplicer
                        "; " + PatDesc(P));
 
         var panelEnts = new List<Ent>();
+        var panelLevel = new List<Ent>();   // the same panel, every label's text level (arrows still along the fibres)
         var flats = new List<List<Pt>>(); var names = new List<string>();
         var html = new StringBuilder(); var splHtml = new StringBuilder();
         var rowsInPanel = new List<List<Ent>>(); var rowsHoriz = new List<List<Ent>>(); var rowNames = new List<string>();
@@ -970,6 +1112,9 @@ public static class PlySplicer
             var inPanel = new List<Ent> { Poly(cutL, poly) };
             inPanel.AddRange(RotEnts(MakeLabel(RotL(poly, -phi), l1, l2, textH, penL, l2 + " (panel)"), phi));
             panelEnts.AddRange(inPanel);
+            panelLevel.Add(Poly(cutL, poly));
+            { bool keepArrow = LabelArrow; LabelArrow = false;   // the level-text copy has no arrow
+              panelLevel.AddRange(MakeLabel(poly, l1, l2, textH, penL, l2 + " (panel, level text)")); LabelArrow = keepArrow; }
             var bpp = Box(poly);
             var asInPanel = MoveEnts(inPanel, -bpp[0], -bpp[1]);   // same orientation as on the panel, moved to origin
 
@@ -1021,7 +1166,7 @@ public static class PlySplicer
         var nestEnts = new List<Ent>();
         for (int i = 0; i < nest.Count; i++) {
             nestEnts.Add(Poly(cutL, nest[i]));
-            nestEnts.AddRange(MakeLabel(nest[i], l1, names[order[i]], textH, penL, names[order[i]] + " (nest)"));
+            nestEnts.AddRange(TurnedLabel(flats[order[i]], nest[i], l1, names[order[i]], textH, penL, names[order[i]] + " (nest)"));
         }
         nestEnts.Add(Text("REF", len / 2, roll + 1.5, 1.5, 0, l1 + "  -  roll length " + len.ToString("0.00", IC) + " in (" + (len / 12).ToString("0.00", IC) + " ft)"));
         Log.AppendLine("Nest order along roll: " + string.Join(", ", order.Select(i => names[i]).ToArray()) +
@@ -1051,6 +1196,7 @@ public static class PlySplicer
 
         var nestNoTitle = nestEnts.Where(e => !(e.Kind == "TEXT" && e.Layer == "REF")).ToList();
         var panelNoTitle = panelEnts.Where(e => !(e.Kind == "TEXT" && e.Layer == "REF")).ToList();
+        LastPrintPanel = panelNoTitle; LastPrintNest = nestNoTitle; LastPrintPanelLevel = panelLevel;
         place(panelNoTitle, 0, "PANEL - " + l1 + " - " + F(W) + " x " + F(L) + " in, " + flats.Count + " splices");
         // one-piece copy of the panel beside it: outer outline once + each splice seam once (no doubled lines)
         // + the splice labels, all in one DXF block so it selects and moves as a single object
@@ -1071,6 +1217,7 @@ public static class PlySplicer
         var ins = new Ent(); ins.Kind = "INSERT"; ins.Layer = cutL; ins.Text = "PANEL_PLY" + ply + "_ONE_PIECE"; ins.Block = blk;
         ins.Pts = new List<Pt> { new Pt(0, 0), new Pt(0, 0), new Pt(L, W) };
         place(new List<Ent> { ins }, L + 15, "PANEL, ONE PIECE - " + l1 + " - " + F(W) + " x " + F(L) + " in");
+        if (panelLevel.Count > 0) place(panelLevel, 2 * (L + 15), "PANEL, TEXT LEVEL - " + l1 + " - " + F(W) + " x " + F(L) + " in, " + flats.Count + " splices");
         var secPanel = all;
 
         newSection();
@@ -1126,6 +1273,7 @@ public static class PlySplicer
 
     public static double TemplateH = 48, TemplateMargin = 2.5, TemplateGap = 1, TemplateMaxL = 215;
 
+    static List<Ent> LastPrintPanel, LastPrintNest, LastPrintPanelLevel;
     static List<Ent>[] LastSecs; static string LastTitle, LastPanelSvg, LastNestSvg, LastTmplSvg, LastSplSvg; static double LastLen, LastSheetL; static int LastCount;
     static List<Pt[]> LastSegs; static Pat LastPat;
     static List<List<Pt>> LastFlats; static List<string> LastNames; static string LastL1;
@@ -1147,9 +1295,9 @@ public static class PlySplicer
         SuperDist = minSpacing > 0 ? minSpacing : 1.5;
         // DXF files (one per kind, every chosen ply stacked top to bottom): Panel, Roll, Template, Splices.
         // Per ply, dxfSel[i] / prevSel[i] hold the letters of the parts wanted: P R T S.
-        var fileTag = new string[] { "_PanelLayout.dxf", "_RollNest.dxf", "_TemplateNest.dxf", "_Splices.dxf" };
         const string codes = "PRTS";
         Func<string, int, bool> has = (sel, s) => (sel ?? "").ToUpperInvariant().IndexOf(codes[s]) >= 0;
+        var printBlocks = new List<List<Ent>>(); var printBlocksLevel = new List<List<Ent>>();
         var allS = new List<Ent>[4]; var curS = new double[4];
         for (int s = 0; s < 4; s++) allS[s] = new List<Ent>();
         var body = new StringBuilder(); var log = new StringBuilder(); var toc = new StringBuilder();
@@ -1388,7 +1536,7 @@ public static class PlySplicer
         }
 
         // progress steps: the layout check, each ply, the craft paper templates, writing the files
-        int stepsTot = 1 + plies.Length + (DoTemplates ? 2 : 0) + 1, stepNo = 1;
+        int stepsTot = 1 + plies.Length + (DoTemplates ? 3 : 0) + 1, stepNo = 1;
         Progress(stepNo, stepsTot, "Layout planned and every splice rule checked");
         if (!OverlayOnly && DoTemplates) {
             // nest every ply's craft paper templates now, all plies at the same time on the PC's cores (the slow part);
@@ -1417,6 +1565,23 @@ public static class PlySplicer
             if (evenTxt[i] != null) log.AppendLine("  Evenly spaced with the other " + (angs[i] > 0 ? "+" : "") + angs[i].ToString("0.##", IC) + " deg plies: " + evenTxt[i]);
             log.AppendLine();
             if (OverlayOnly) continue;
+            if (has(dxfSel[i], 1)) {   // print page blocks: this ply's panel and roll nest side by side under one heading
+                // (page 1: the panel as drawn; page 2: the panel with all text level and no arrows)
+                Func<List<Ent>, List<Ent>> mk = panel => {
+                    var pb = Box(panel.SelectMany(e => e.Pts).ToList()); var nb = Box(LastPrintNest.SelectMany(e => e.Pts).ToList());
+                    // panel and roll nest share one bottom line, under the ply's heading only (no captions)
+                    double headH = 4, gapX = 15;
+                    double pw = pb[2] - pb[0], nw = nb[2] - nb[0], ph = pb[3] - pb[1], nh = nb[3] - nb[1], nx0 = pw + gapX;
+                    double bottom = -(headH + 4) - Math.Max(ph, nh);
+                    var blk = new List<Ent>();
+                    blk.Add(Text("REF", (pw + gapX + nw) / 2, -headH, headH, 0, LastTitle.ToUpperInvariant().Replace("%%D", "%%d")));
+                    blk.AddRange(MoveEnts(panel, -pb[0], bottom - pb[1]));
+                    blk.AddRange(MoveEnts(LastPrintNest, nx0 - nb[0], bottom - nb[1]));
+                    return blk;
+                };
+                printBlocks.Add(mk(LastPrintPanel));
+                printBlocksLevel.Add(mk(LastPrintPanelLevel.Count > 0 ? LastPrintPanelLevel : LastPrintPanel));
+            }
             for (int s = 0; s < 4; s++) {
                 var sec = LastSecs[s]; if (sec.Count == 0 || !has(dxfSel[i], s)) continue;
                 var bb = Box(sec.SelectMany(e => e.Pts).ToList());
@@ -1453,7 +1618,11 @@ public static class PlySplicer
         }
         // optional panel name goes in front of the usual file name
         string safeName = new string(panelName.Select(ch => Path.GetInvalidFileNameChars().Contains(ch) ? '_' : ch).ToArray()).Trim();
-        string fb = Path.Combine(outDir, (safeName.Length > 0 ? safeName + "_" : "") + "Panel" + F(W) + "x" + F(L) + "_Roll" + F(roll) + "_" + mat);
+        string fb0 = Path.Combine(outDir, (safeName.Length > 0 ? safeName + "_" : "") + "Panel" + F(W) + "x" + F(L) + "_" + plies.Length + "Ply");
+        // never overwrite: if the name is taken, add " (1)", " (2)", ... the way Windows does (the DXF and its preview
+        // always get the same number)
+        string fb = fb0;
+        for (int dup = 1; File.Exists(fb + ".dxf") || File.Exists(fb + "_Preview.html"); dup++) fb = fb0 + " (" + dup + ")";
 
         // ---- all plies overlaid: the panel with every ply's splice lines, one colour (and DXF layer) per ply ----
         var ovl = new List<Ent>();
@@ -1480,14 +1649,22 @@ public static class PlySplicer
             top.AddRange(MoveEnts(ovl, -b[0], 30 - b[1]));
             allS[0].InsertRange(0, top);
         }
+        // the drawings that go into the one DXF file
         var written = new List<string>();
-        for (int s = 0; s < 4; s++) {
-            if (allS[s].Count == 0) continue;
-            WriteDxf(fb + fileTag[s], allS[s], cutL, penL); written.Add(Path.GetFileName(fb + fileTag[s]));
+        var secs = allS;
+
+        // ---- print page: every ply's panel and roll nest (side by side under the ply's heading), the ply blocks
+        //      in a grid inside one 8.5 x 11 frame (portrait or landscape, whichever the drawing fills best) ----
+        // all of it on the default layer 0, so it prints without layer colours; no page title, only the ply headings
+        var printPage = PrintPageL0(printBlocks, "");
+        if (printPage.Count > 0) {   // second page, to the right of the first: the panels with level text, no arrows
+            var page2 = PrintPageL0(printBlocksLevel, "");
+            var b1 = Box(printPage.SelectMany(e => e.Pts).ToList()); var b2 = Box(page2.SelectMany(e => e.Pts).ToList());
+            printPage.AddRange(MoveEnts(page2, b1[2] + 0.1 * (b1[2] - b1[0]) - b2[0], b1[1] - b2[1]));
         }
 
         // ---- craft paper templates for the whole laminate ----
-        if (plies.Length > 1 && DoTemplates) Progress(++stepNo, stepsTot, "Craft paper templates for all plies (215 in sheets)");
+        if (plies.Length > 1 && DoTemplates) Progress(++stepNo, stepsTot, "Craft paper templates for all plies (sheets up to 215 in)");
         if (plies.Length > 1 && DoTemplates) {
             // (a) every splice of every ply on one sheet
             var pcs = new List<List<Pt>>(); var a1 = new List<string>(); var a2 = new List<string>(); var gA = new List<int>();
@@ -1495,30 +1672,61 @@ public static class PlySplicer
                 for (int k = 0; k < flatsOf[i].Count; k++) { pcs.Add(flatsOf[i][k]); a1.Add(l1Of[i]); a2.Add(namesOf[i][k]); gA.Add(i); }
             string infA;
             entsA = MultiTemplate(pcs, a1, a2, gA, "CRAFT PAPER TEMPLATE NESTING - ALL PLIES", textH, cutL, penL, out infA);
-            WriteDxf(fb + "_TemplateNest_AllPlies.dxf", entsA, cutL, penL); written.Add(Path.GetFileName(fb + "_TemplateNest_AllPlies.dxf"));
             log.AppendLine("Craft paper template nesting, all plies: " + infA);
             log.AppendLine();
         }
+        // (b) one set of templates per absolute angle (plus and minus together; a -angle piece is the same template
+        //     turned over) and per stagger: plies at that angle whose splices differ in size each get their own set
+        //     ("Stagger 1", "Stagger 2", ...); plies with the same splices share one. No ply number on the labels.
+        List<Ent> entsG = null;
+        if (plies.Length > 1 && DoTemplates) Progress(++stepNo, stepsTot, "Craft paper templates, one set per angle and stagger");
+        if (plies.Length > 1 && DoTemplates) {
+            // splice layout signature: the sorted piece sizes (area and perimeter), the same for a mirrored (-angle) ply
+            Func<int, string> sig = p => string.Join(";", flatsOf[p].Select(f => {
+                double per = 0; for (int q = 0; q < f.Count; q++) { var u = f[q]; var v = f[(q + 1) % f.Count]; per += Math.Sqrt((u.X - v.X) * (u.X - v.X) + (u.Y - v.Y) * (u.Y - v.Y)); }
+                return Math.Abs(Area(f)).ToString("0.0", IC) + "/" + per.ToString("0.0", IC); }).OrderBy(s => s, StringComparer.Ordinal).ToArray());
+            var keys = new List<string>(); var absA = new List<double>(); var first = new List<int>(); var signs = new List<HashSet<int>>(); var members = new List<List<int>>();
+            for (int i = 0; i < plies.Length; i++) {
+                double a = Math.Round(Math.Abs(angs[i]), 4); string key = a.ToString("0.####", IC) + "|" + sig(i); int g = keys.IndexOf(key);
+                if (g < 0) { keys.Add(key); absA.Add(a); first.Add(i); signs.Add(new HashSet<int>()); members.Add(new List<int>()); g = keys.Count - 1; }
+                signs[g].Add(Math.Sign(angs[i])); members[g].Add(i);
+            }
+            var pcs = new List<List<Pt>>(); var a1 = new List<string>(); var a2 = new List<string>(); var gA = new List<int>();
+            for (int g = 0; g < keys.Count; g++) {
+                int i = first[g];
+                int nAt = absA.Count(x => x == absA[g]), nth = Enumerable.Range(0, g + 1).Count(h => absA[h] == absA[g]);
+                string at = absA[g] == 0 ? "0%%d" : (signs[g].Count > 1 ? "%%p" : (angs[i] > 0 ? "+" : "-")) + absA[g].ToString("0.##", IC) + "%%d";
+                if (nAt > 1) at += " Stagger " + nth;
+                for (int k = 0; k < flatsOf[i].Count; k++) { pcs.Add(flatsOf[i][k]); a1.Add("Angle " + at); a2.Add(namesOf[i][k]); gA.Add(g); }
+                log.AppendLine("All angles set " + Visible(at) + ": for ply " + string.Join(", ", members[g].Select(p => plies[p]).ToArray()));
+            }
+            string infG;
+            entsG = MultiTemplate(pcs, a1, a2, gA, "CRAFT PAPER TEMPLATE NESTING - ALL ANGLES", textH, cutL, penL, out infG);
+            log.AppendLine("Craft paper template nesting, all angles: " + infG.Replace("each ply kept together", "each set kept together"));
+            log.AppendLine();
+        }
 
-        // ---- everything in one DXF: each kind of drawing under a big heading, top to bottom ----
+        // ---- the one DXF file: each kind of drawing under a big heading, top to bottom ----
         Progress(stepsTot, stepsTot, "Writing the files");
         {
             string nm0 = panelName.Length > 0 ? panelName.ToUpperInvariant() + " - " : "";
             var parts = new List<KeyValuePair<string, List<Ent>>> {
-                new KeyValuePair<string, List<Ent>>("PANEL LAYOUT", allS[0]),
-                new KeyValuePair<string, List<Ent>>("ROLL NEST", allS[1]),
-                new KeyValuePair<string, List<Ent>>("CRAFT PAPER TEMPLATES - ONE SHEET PER PLY", allS[2]),
+                new KeyValuePair<string, List<Ent>>("PANEL LAYOUT", secs[0]),
+                new KeyValuePair<string, List<Ent>>("ROLL NEST", secs[1]),
+                new KeyValuePair<string, List<Ent>>("PRINT PAGES (8.5 x 11) - PANEL AND ROLL NEST PER PLY", printPage),
+                new KeyValuePair<string, List<Ent>>("CRAFT PAPER TEMPLATES - ONE SHEET PER PLY", secs[2]),
                 new KeyValuePair<string, List<Ent>>("CRAFT PAPER TEMPLATES - ALL PLIES", entsA),
-                new KeyValuePair<string, List<Ent>>("INDIVIDUAL SPLICES", allS[3]) };
+                new KeyValuePair<string, List<Ent>>("CRAFT PAPER TEMPLATES - ALL ANGLES", entsG),
+                new KeyValuePair<string, List<Ent>>("INDIVIDUAL SPLICES", secs[3]) };
             var every = new List<Ent>(); double cy = 0;
             foreach (var kv in parts) {
                 if (kv.Value == null || kv.Value.Count == 0) continue;
                 var b = Box(kv.Value.SelectMany(e => e.Pts).ToList());
-                every.Add(Text("REF", (b[2] - b[0]) / 2, cy - 5, 5, 0, nm0 + kv.Key));
+                every.Add(Text(kv.Key.StartsWith("PRINT PAGE") ? "0" : "REF", (b[2] - b[0]) / 2, cy - 5, 5, 0, nm0 + kv.Key));
                 every.AddRange(MoveEnts(kv.Value, -b[0], cy - 5 - 6 - b[3]));
                 cy -= 5 + 6 + (b[3] - b[1]) + 60;
             }
-            WriteDxf(fb + "_Everything.dxf", every, cutL, penL); written.Add(Path.GetFileName(fb + "_Everything.dxf"));
+            WriteDxf(fb + ".dxf", every, cutL, penL); written.Add(Path.GetFileName(fb + ".dxf"));
         }
 
         string title = (panelName.Length > 0 ? panelName + " - " : "") + "Panel " + F(W) + " x " + F(L) + " in, roll " + F(roll) + " in, " + mat + " - " + plies.Length + " plies";
@@ -1585,6 +1793,10 @@ if ($Plies) {
         if ($kv.Count -eq 4) { $dsel += $kv[2].Trim(); $psel += $kv[3].Trim() } else { $dsel += $def; $psel += 'P' }
     }
     [PlySplicer]::OverlayOnly = [bool]$CheckOnly
+    $lp = @($Label -split '[,; ]+' | Where-Object { $_ } | ForEach-Object { $_.ToLowerInvariant() })
+    [PlySplicer]::LabelName = $lp -contains 'name'; [PlySplicer]::LabelPly = $lp -contains 'ply'
+    [PlySplicer]::LabelAngle = $lp -contains 'angle'; [PlySplicer]::LabelSplice = $lp -contains 'splice'; [PlySplicer]::LabelArrow = $lp -contains 'arrow'
+    [PlySplicer]::PanelLabelName = $Name.Trim()
     [PlySplicer]::ShowProgress = [bool]$ShowProgress
     $res = [PlySplicer]::RunMany($PanelLength, $PanelWidth, $RollWidth, [string[]]$ids, [double[]]$angs, $OutDir, $TextHeight, $NestGap, $CutLayer, $PenLayer, $Material, $Overlap, [string[]]$dsel, [string[]]$psel, $Name, $Stagger, (-not $FreeFirst), $MinStagger, $MinSpacing)
     Write-Output $res
